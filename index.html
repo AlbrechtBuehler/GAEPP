@@ -392,6 +392,8 @@ tr.ziel td{box-shadow:inset 0 2px 0 var(--tinte)}
 .sdSt{font:400 10px/1 'Jost',sans-serif;letter-spacing:.16em;text-transform:uppercase;
  color:var(--mB);margin-top:10px;white-space:nowrap}
 .sdS.heute .sdSt,.sdS.heute .sdSw{color:var(--tinte)}
+.sdS.wahl .sdSt,.sdS.wahl .sdSw{color:var(--tinte)}
+.sdS.wahl .sdSt{border-bottom:1px solid var(--tinte);padding-bottom:3px}
 .sdNote{display:block;font:300 12px/1.4 'Jost',sans-serif;color:var(--mC)}
 .sdErkl{margin-top:44px;max-width:780px}
 .sdErkl p{margin:14px 0 0;font:300 14px/1.6 'Jost',sans-serif;color:var(--ruhig)}
@@ -780,7 +782,7 @@ body[data-mobil="1"] .fusszeile .v{font:400 30px/1 'Jost',sans-serif;color:var(-
 
 /* Die Version steht genau hier. Fusszeile, Handbuch, HTML-Export und CSV lesen sie —
    abgeschrieben wird sie nirgends. */
-const VERSION = '3.7.0';
+const VERSION = '3.7.1';
 const RUNDE = 10;   /* Verteilen rundet auf volle Zehner, immer aufwaerts. */
 
 const MK = ['Jan','Feb','Mär','Apr','Mai','Jun','Jul','Aug','Sep','Okt','Nov','Dez'];
@@ -1141,11 +1143,15 @@ function gruppeGruen(jahr, gid, m) {
 }
 
 /* ------------------------------------------------------------ Kennzahlen */
-function kennzahlen(nachHaken) {
+/* «stich» (JJJJ-MM) rechnet auf einen anderen Monat als den laufenden — das
+   Schuldendashboard braucht das, wenn man dort einen anderen Jahrgang waehlt.
+   Ohne Angabe gilt der Stichmonat, wie seit jeher. */
+function kennzahlen(nachHaken, stich) {
   const js = jahre();
   if (!js.length) return null;
-  const hj0 = parseInt(S.stichmonat.slice(0,4), 10);
-  const hm = parseInt(S.stichmonat.slice(5,7), 10) - 1;
+  const sm = stich || S.stichmonat;
+  const hj0 = parseInt(sm.slice(0,4), 10);
+  const hm = parseInt(sm.slice(5,7), 10) - 1;
   const hj = js.indexOf(hj0) >= 0 ? hj0 : js[js.length-1];
 
   const blk = schuldBlock(hj);
@@ -1190,13 +1196,14 @@ function kennzahlen(nachHaken) {
   };
   /* Der Stand einer Schuld, die im Stichjahr keinen Jahrgang hat: ist sie
      frueher zu Ende gegangen, der Rest ihres letzten Jahrgangs — bei einer
-     erledigten Schuld null; faengt sie spaeter an, ihr ganzer Anfangsstand.
+     erledigten Schuld null. Faengt sie erst spaeter an, gibt es sie am
+     Stichmonat noch nicht: sie zaehlt weder in der Restschuld noch im Anfang.
      So ergibt «Anfang minus Restschuld» in jedem Jahr, was weg ist. */
   const standOhneJahrgang = s => {
     const mit = js.filter(j => posVon(j, s.g, s.p));
     const frueher = mit.filter(j => j < hj);
     if (frueher.length) return restVon(frueher[frueher.length-1], s.g, s.p);
-    const t = anfangVon(s.g, s.p); return t ? t.a : 0;
+    return 0;
   };
 
   let rest = 0;
@@ -1207,7 +1214,7 @@ function kennzahlen(nachHaken) {
   let anfang = 0, erstJahr = null;
   alleSchulden.forEach(s => {
     const t = anfangVon(s.g, s.p);
-    if (!t) return;
+    if (!t || t.j > hj) return;                 /* was spaeter beginnt, gibt es noch nicht */
     anfang += t.a;
     if (erstJahr === null || t.j < erstJahr) erstJahr = t.j;
   });
@@ -1272,8 +1279,8 @@ function kennzahlen(nachHaken) {
      geblieben ist, wird nie fertig — das ist ein Befund und kein Datum. Eine
      spaetere laeuft ab ihrem ersten Jahr nach ihren eigenen Raten. */
   draussen.forEach(s => {
-    if (standOhneJahrgang(s) <= 0) return;
-    if (js.some(j => j < hj && posVon(j, s.g, s.p))) { haengt = true; return; }
+    const frueher = js.some(j => j < hj && posVon(j, s.g, s.p));
+    if (frueher) { if (standOhneJahrgang(s) > 0) haengt = true; return; }
     const t = anfangVon(s.g, s.p); if (!t) return;
     let stand = t.a, jL = t.j, mL = -1, schritte = 0, fertig = null;
     while (schritte < 480) {
@@ -1492,8 +1499,7 @@ function leiste() {
   if (!S.geladen) return kopf1;
 
   const js = jahre(), an = S.ansicht === 'alle';
-  /* Das Schuldendashboard schaut auf den Stichmonat, nicht auf einen Jahrgang. */
-  const jk = js.map(j => '<button class="jg' + (!an && S.ansicht !== 'schulden' && S.jahr === j ? ' an' : '')
+  const jk = js.map(j => '<button class="jg' + (!an && S.jahr === j ? ' an' : '')
     + '" data-geh-jahr="' + j + '">' + j + '</button>').join('');
   /* In «Alle Jahre» sind zwei Woerter hell: die Ansicht und das, was sie zeigt. */
   const hell = w => an ? (w === 'alle' || w === S.alleWas) : w === S.ansicht;
@@ -1694,25 +1700,33 @@ function sdJahresAnfang(j) {
     s += basisVon(j, g.key, p.key, p.basis); }));
   return s;
 }
-/* Restschuld am 31. Dezember. Eine Korrektur am Anfangssaldo des Folgejahrs
-   («per 1.1.») gehoert zur selben Schuld und zaehlt hier mit, damit «Ende 2026»
-   und «Anfang 2027» dieselbe Zahl sind — sonst stuenden zwei Zahlen fuer
-   denselben Tag da. Eine Schuld, die erst im Folgejahr anfaengt, zaehlt nicht. */
+/* Restschuld am 31. Dezember — dieselbe Zahl wie «Restschuld heute» mit dem
+   Stichmonat Dezember. Eine Korrektur am Anfangssaldo des Folgejahrs («per
+   1.1.») gehoert zum Folgejahr; sie steht als zweite Zahl daneben («mitKorr»),
+   damit beide Stichtage sichtbar sind und keiner den anderen verdeckt. Eine
+   Schuld, die erst im Folgejahr anfaengt, zaehlt in keiner der beiden. */
 function sdJahresEnde(j) {
-  const b = schuldBlock(j); let s = 0, korr = false;
+  const b = schuldBlock(j); let s = 0, k = 0;
   const n = jahre().filter(x => x > j)[0];
   if (b) (b.gruppen||[]).forEach(g => (g.pos||[]).forEach(p => {
     s += restVon(j, g.key, p.key);
     const np = n != null ? posVon(n, g.key, p.key) : null;
-    const k = np ? korrSum(np, 'basis') : 0;
-    if (k) { s += k; korr = true; }
+    k += np ? korrSum(np, 'basis') : 0;
   }));
-  return { wert:s, korr, folge:n };
+  return { wert:s, mitKorr:s + k, korr:k !== 0, folge:n };
 }
 
 function schuldenseite() {
   if (!S.geladen) return leerText();
-  const k = kennzahlen(!!S.sdHaken);
+  /* Die Seite zeigt den gewaehlten Jahrgang: im laufenden Jahr den Stand am
+     Stichmonat, in jedem anderen den Stand Ende Dezember — vorbei oder geplant.
+     «Noch N Monate» und die Saeule «heute» rechnen immer vom Kalender aus. */
+  const jetztJ = parseInt(S.stichmonat.slice(0,4), 10);
+  const sj = jahre().indexOf(S.jahr) >= 0 ? S.jahr : jetztJ;
+  const imJahr = sj === jetztJ;
+  const stich = imJahr ? S.stichmonat : sj + '-12';
+  const k = kennzahlen(!!S.sdHaken, stich);
+  const kJetzt = imJahr ? k : kennzahlen(!!S.sdHaken);
   if (!k || k.anfang <= 0)
     return '<div class="leerraum"><h2>Keine Schuld erfasst.</h2>'
       + '<p>Das Schuldendashboard liest die Sektion Verbindlichkeiten der Jahrgänge.</p></div>';
@@ -1725,20 +1739,22 @@ function schuldenseite() {
      Raten» bliebe eine Schuld, deren Rate nur noch nicht abgehakt ist und die
      im Folgejahr keinen Jahrgang mehr hat, fuer immer stehen — die Seite
      meldete dann «nicht nach diesem Plan», obwohl der Plan aufgeht. */
-  const kp = S.sdHaken ? kennzahlen(false) : k;
+  const kp = kennzahlen(false);
   const frei = kp.frei && !kp.unstimmig ? MK[kp.frei.m] + ' ' + kp.frei.j : null;
-  const monate = frei ? (kp.frei.j - hj) * 12 + (kp.frei.m - hm) : null;
+  const monate = frei ? (kp.frei.j - kp.jahr) * 12 + (kp.frei.m - kp.monat) : null;
+  const vorbei = sj < jetztJ, titelStand = imJahr ? 'Restschuld heute'
+    : 'Restschuld Ende ' + sj + (vorbei ? '' : ' · Plan');
   const diesJahr = aJ - k.rest;
 
   /* Der Verlauf: wo es angefangen hat, jedes Jahresende, und dazwischen heute.
      Was vor dem Stichmonat liegt, ist geschehen; was danach kommt, ist Plan. */
-  const reihe = [{ t:'Anfang', w:k.anfang, art:'ist' }];
+  const reihe = [{ t:'Anfang', w:kJetzt.anfang, art:'ist' }];
   js.forEach(j => {
-    if (j === hj) reihe.push({ t:'heute', w:k.rest, art:'heute' });
+    if (j === kJetzt.jahr) reihe.push({ t:'heute', w:kJetzt.rest, art:'heute' });
     const e = sdJahresEnde(j).wert;
-    const vorbei = j < hj || (j === hj && hm === 11);
-    if (j >= hj && reihe.length && reihe[reihe.length-1].w <= 0) return;
-    reihe.push({ t:'Ende ' + j, w:e, art: vorbei ? 'ist' : 'plan' });
+    const geschehen = j < kJetzt.jahr || (j === kJetzt.jahr && kJetzt.monat === 11);
+    if (j >= kJetzt.jahr && reihe.length && reihe[reihe.length-1].w <= 0) return;
+    reihe.push({ t:'Ende ' + j, w:e, art: (geschehen ? 'ist' : 'plan') + (j === sj && !imJahr ? ' wahl' : '') });
   });
   const hoch = Math.max.apply(null, reihe.map(r => r.w)) || 1;
   const saeulen = reihe.map(r =>
@@ -1754,10 +1770,11 @@ function schuldenseite() {
 
   return '<div class="sd">'
     + '<div class="sdKopf"><span class="sdTitel">Schuldendashboard</span>'
-    + '<span class="sdStich">Stand ' + esc(ML[hm]) + ' ' + hj + '</span></div>'
+    + '<span class="sdStich">' + (imJahr ? 'Stand ' + esc(ML[hm]) + ' ' + hj
+        : (vorbei ? 'Stand Ende ' : 'Plan Ende ') + sj + ' · heute ' + esc(ML[kJetzt.monat]) + ' ' + kJetzt.jahr) + '</span></div>'
 
     + '<div class="sdHeld">'
-    + '<span class="sdHeute"><span class="k">Restschuld heute</span>'
+    + '<span class="sdHeute"><span class="k">' + esc(titelStand) + '</span>'
     + '<span class="v">' + esc(fmt(k.rest, true)) + '</span>'
     + '<span class="sdWahl">' + schalter(!S.sdHaken, 0, 'geplante Raten')
     + schalter(!!S.sdHaken, 1, 'abgehakte Raten') + '</span></span>'
@@ -1779,10 +1796,10 @@ function schuldenseite() {
     + '<div class="sdKacheln">'
     + kachel('Schuldenanfang', fmt(k.anfang, true), 'alle Schulden seit ' + (k.erstJahr || js[0]))
     + kachel('Anfang ' + hj, fmt(aJ, true), '1. Januar')
-    + kachel('Heute', fmt(k.rest, true),
-        diesJahr > 0 ? fmt(diesJahr, true) + ' weg seit Januar' : MK[hm] + ' ' + hj)
+    + kachel(imJahr ? 'Heute' : 'Dezember ' + sj, fmt(k.rest, true),
+        diesJahr > 0 ? fmt(diesJahr, true) + (imJahr ? ' weg seit Januar' : ' weg in ' + sj) : MK[hm] + ' ' + hj)
     + kachel('Ende ' + hj, fmt(eJ.wert, true),
-        eJ.korr ? 'inkl. Korrekturen per 1.1.' + eJ.folge : '31. Dezember')
+        eJ.korr ? 'Anfang ' + eJ.folge + ': ' + fmt(eJ.mitKorr, true) + ' mit Korrekturen' : '31. Dezember')
     + kachel('Schuldenfrei', kp.unstimmig ? '—' : (frei || '—'),
         kp.unstimmig ? 'der Plan geht nicht auf'
           : frei ? (monate > 0 ? 'noch ' + monate + (monate === 1 ? ' Monat' : ' Monate') : 'geschafft')
@@ -1794,6 +1811,8 @@ function schuldenseite() {
     + '<span class="sdNote">Hell: geschehen. Umrandet: Plan nach den erfassten Raten.</span></div>'
 
     + '<div class="sdErkl"><span class="k">So wird gerechnet</span>'
+    + (imJahr ? '' : '<p>Gewählt ist ' + sj + ': die Zahlen zeigen den Stand Ende Dezember ' + sj
+        + (vorbei ? '.' : ' nach Plan.') + ' Im laufenden Jahr ' + kJetzt.jahr + ' steht hier der Stand von heute.</p>')
     + '<p><b>Restschuld heute.</b> Für jede Schuld der Stand am 1. Januar ' + hj
     + ' (der Rest des Vorjahrs samt Korrekturen am Anfangssaldo), minus die Raten von Januar bis '
     + esc(ML[hm]) + '. '
@@ -1804,7 +1823,7 @@ function schuldenseite() {
           + ' Mit «abgehakte Raten» zählen nur die abgehakten.')
     + ' Frühere Jahre zählen voll. Eine Rate tilgt höchstens bis null; eine Korrektur am Jahresende zählt erst im Dezember.'
     + ' Erledigte Schulden stehen mit null darin. Der Stichmonat ist der laufende Kalendermonat.</p>'
-    + '<p><b>Schuldenanfang.</b> Jede Schuld, die in einem Jahrgang steht, mit dem Stand ihres ersten Jahres — auch die erledigten. Die Zahl hängt nicht vom Jahr ab, auf das man schaut.</p>'
+    + '<p><b>Schuldenanfang.</b> Jede Schuld mit dem Stand ihres ersten Jahres — auch die erledigten. Sie bleibt stehen, wenn eine Schuld erledigt ist; sie wächst nur, wenn eine neue dazukommt. Schaut man auf ein früheres Jahr, zählen die Schulden, die es damals schon gab.</p>'
     + '<p><b>Geschafft.</b> Schuldenanfang minus Restschuld heute. Davon ist «bezahlt» das, was geflossen ist, und «erlassen» das, was verjährt, verglichen oder nachgelassen wurde.</p>'
     + '<p><b>Schuldenfrei.</b> Jede Schuld für sich, nach ihren eigenen Raten; nach dem letzten Jahrgang wiederholen sich dessen Raten. Massgebend ist die Schuld, die zuletzt fertig wird.</p>'
     + '</div></div>';
@@ -3405,7 +3424,6 @@ document.addEventListener('click', e => {
                                      Zweck erfuellt und schliesst sich. */
                                   S.mJahrWahl = false;
                                   if (S.ansicht === 'alle') S.ansicht = S.alleWas;
-                                  else if (S.ansicht === 'schulden') S.ansicht = 'budget';
                                   return neu(); }
   if ((x = tref('mJahrAuf')))   { S.mJahrWahl = true; return zeichne(); }
   if ((x = tref('mAns')))       { const was = mobilWas();
