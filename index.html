@@ -1492,7 +1492,8 @@ function leiste() {
   if (!S.geladen) return kopf1;
 
   const js = jahre(), an = S.ansicht === 'alle';
-  const jk = js.map(j => '<button class="jg' + (!an && S.jahr === j ? ' an' : '')
+  /* Das Schuldendashboard schaut auf den Stichmonat, nicht auf einen Jahrgang. */
+  const jk = js.map(j => '<button class="jg' + (!an && S.ansicht !== 'schulden' && S.jahr === j ? ' an' : '')
     + '" data-geh-jahr="' + j + '">' + j + '</button>').join('');
   /* In «Alle Jahre» sind zwei Woerter hell: die Ansicht und das, was sie zeigt. */
   const hell = w => an ? (w === 'alle' || w === S.alleWas) : w === S.ansicht;
